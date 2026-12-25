@@ -5,6 +5,60 @@ All notable changes to AbacusCopilot are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.38.5] - 2026-12-26
+
+### Fixed
+
+- **`md_dt` / `md_dumpfreq` no longer read `running_md.log` (tasks 3103, 3106).**
+  The old fallback read the whole log with `read_text()` — the same 81 GB
+  hang as 3109 — and v3.11+ never echoes these parameters into the log
+  (the echo goes to `INPUT.info`), so the read always found nothing.
+  Source order is now: `OUT.ABACUS/INPUT.info` → `INPUT` next to
+  OUT.ABACUS → `INPUT` next to the trajectory; when none exist,
+  interactive mode prompts for the frame spacing and non-interactive
+  mode warns and assumes 1.0 fs.
+
+- **Subsampled trajectories keep a correct time axis (tasks 3102 → 3103/3106).**
+  `_resolve_frame_dt` now derives the frame spacing from the trajectory
+  itself: the median MDSTEP difference between leading frames × md_dt.
+  Sampled frames keep their original MDSTEPs (e.g. 0, 2000, 4000 for
+  dumpfreq 200 × stride 10), so the time axis is self-describing —
+  no dependence on md_dumpfreq, and NPT/converter trajectories work
+  unchanged. Task 3102 additionally writes a `MD_sampled.dump.meta`
+  sidecar (provenance + fallback stride) for trajectories whose MDSTEP
+  sequence is unusable. Previously the stride was only printed to the
+  terminal, so MSD/RDF/van Hove on a sampled trajectory silently
+  compressed the time axis by the stride and inflated the diffusion
+  coefficient by the same factor.
+
+- **MD log parsing is now streaming (tasks 3109, 704).**
+  `_parse_md_progress` with `tail=0` read the whole `running_md.log`
+  into a single string (`read_text`) and split it into a line list —
+  an 81 GB DP-MD log (500k steps, ~2300 atoms) exhausted RAM and hung
+  task 3109. The scan was factored into `_scan_md_lines()`, a
+  line-iterable state machine with identical semantics (one summary
+  per step; header + data row within 4 lines; a step without a
+  complete summary yields nothing), fed directly by the file object
+  for `tail=0`. Memory now scales with the number of summaries, not raw log size. An 81 GB
+  log parses in disk-bound time (~25 min measured on the reporting
+  machine). Covered by `tests/test_md_progress_parse.py`.
+
+### Added
+
+- Added 21 bilingual farewell quotes, bringing the total to 109.
+
+- **MSD (task 3103): diffusion coefficients are now saved to a dedicated
+  file.** The ionic diffusion coefficients (Einstein relation,
+  D = slope / (2·d·frame_dt), d = 3 for the total curve and d = 1 per
+  direction) previously appeared only on the console; they are now also
+  written to `DiffusionCoefficient_{species}.dat` next to
+  `MSD_{species}.dat`, with an English header documenting the fitting
+  convention and frame spacing. Coefficient extraction was factored out
+  into `_diffusion_coefficients()`, which also guards against too-short
+  lag axes (returns nothing instead of fitting an empty range), and is
+  covered by new tests in `tests/test_md_msd.py` (Einstein relation on a
+  random-walk trajectory, divisor per curve type, short-trajectory guard).
+
 ## [0.1.38.4] - 2026-09-23
 
 ### Fixed

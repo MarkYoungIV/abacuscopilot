@@ -361,6 +361,97 @@ _QUOTES: list[tuple[str, str]] = [
         "可上九天揽月，可下五洋捉鳖，谈笑凯歌还。",
         "We can clasp the moon in the ninth heaven and seize turtles deep down in the five seas; we'll return amid triumphant song and laughter.",
     ),
+    (
+        "在敌人十分起劲，自己十分困难的时候，正是敌人开始不利，自己开始有利的时候。",
+        "Just when the enemy is most eager and we face our greatest difficulties, the tide begins to turn against them and in our favor.",
+    ),
+    (
+        "自信人生两百年，会当击水三千里。",
+        "Confident I shall live two hundred years, I shall surely swim three thousand li.",
+    ),
+    (
+        "嗯。当这天空中出现乌云的时候，我们就指出：这不过是暂时的现象，黑暗即将过去，曙光即在前头。",
+        "Well. When dark clouds gather in the sky, we point out that they are only temporary. The darkness will soon pass, and dawn is just ahead.",
+    ),
+    (
+        "我有个原则，遇事不怒，基本吃素，多多散步，劳逸适度。",
+        "I have a rule for living. Stay calm when trouble comes, eat mostly vegetarian food, walk often, and balance work with rest.",
+    ),
+    (
+        "下定决心，不怕牺牲，排除万难，去争取胜利。道路是曲折的，但前途是光明的。",
+        "Be resolute, fear no sacrifice, and overcome every difficulty to win victory. The road twists and turns, but the future is bright.",
+    ),
+    (
+        "一个矛盾克服了，又一个矛盾产生了，在任何时间、任何地方、任何人身上总是有矛盾存在的，没有矛盾就没有世界。",
+        "As soon as one contradiction is overcome, another arises. Contradictions exist at all times, in all places, and in everyone. Without contradictions there would be no world.",
+    ),
+    (
+        "斗争失败，再斗争，再失败，再斗争，直至胜利。",
+        "Fight and fail, fight again and fail again, fight on until victory.",
+    ),
+    (
+        "世界上没有天生的才，只有刻苦学习和锻炼。",
+        "No one is born with talent. It comes only through hard study and practice.",
+    ),
+    (
+        "自己动手，丰衣足食，自力更生，艰苦奋斗。",
+        "With our own hands we can produce ample food and clothing. Rely on our own efforts and persevere through hardship.",
+    ),
+    (
+        "此处失败，彼处胜利，东方不亮西方亮，黑了南方又北方，我们总有道路。",
+        "We may lose here and win there. If the east is dark, the west is bright. If darkness falls in the south, there is still the north. We always have a way forward.",
+    ),
+    (
+        "世界上有好的东西，也有坏的东西，自古以来是这样，一万年以后也是这样。",
+        "There are good things in the world and bad ones too. So it has been since ancient times, and so it will be ten thousand years from now.",
+    ),
+    (
+        "世界上的事情都是这样，钟不敲是不响的，桌子不搬是不走的。",
+        "Everything in the world works this way. A bell will not ring unless you strike it, and a table will stay where it is unless you move it.",
+    ),
+    (
+        "斗争是团结的手段，团结是斗争的目标，以斗争求团结则团结存，以退让求团结则团结亡。",
+        "Struggle is the means to unity, and unity is the goal of struggle. Seek unity through struggle and it endures. Seek it through concessions and it perishes.",
+    ),
+    (
+        "广阔天地，大有作为。",
+        "In this vast world, there is much we can achieve.",
+    ),
+    (
+        "打得赢就打，打不赢就走。",
+        "Fight when we can win, withdraw when we cannot.",
+    ),
+    (
+        "丢掉幻想，准备斗争，星星之火，可以燎原。",
+        "Cast away illusions and prepare for struggle. A single spark can set the prairie ablaze.",
+    ),
+    (
+        "一件事不做则已，做则必做到底，做到最后胜利。",
+        "Once we take something on, we must see it through to the end, to final victory.",
+    ),
+    (
+        "小同学，你不必事事都追求完美，也不必每一步都稳如泰山呐。愿你选得坦荡，走得坚定。如果选错了，就及时地回头，如果选对了，你就勇敢地奔赴！加油！",
+        "My young friend, you don't have to strive for perfection in everything or be rock-steady with every step. "
+        "May you choose with an open heart and walk with firm resolve. If you choose the wrong path, turn back in time. "
+        "If you choose the right one, follow it boldly! You've got this!",
+    ),
+    (
+        "年轻人，你的职责是平整土地，而非焦虑时光。你做三四月的事，在八九月自有答案。",
+        "Young friend, your job is to prepare the soil, not to worry about time passing. "
+        "Do the work of March and April, and August and September will bring their own answers.",
+    ),
+    (
+        "你不必光芒万丈，但始终温暖有光。",
+        "You don't have to dazzle. Just keep shining with a warm, steady light.",
+    ),
+    (
+        "小同学，他们都想看你输啊。都想看你垮，都想看你翻不了身呐。可是人家越是看不起你，你就越是要争气。你可以输给任何人，但是绝不能输给自己。当所有人都想看你出丑的时候，那正是你必须站起来的理由啊。加油！",
+        "My young friend, they all want to see you lose. "
+        "They want to see you fall apart and never get back on your feet. "
+        "But the more they look down on you, the more determined you should be to prove them wrong. "
+        "You can lose to anyone, but never let yourself be the one who defeats you. "
+        "When everyone wants to see you make a fool of yourself, that's exactly why you have to stand up. You've got this!",
+    ),
 ]
 
 

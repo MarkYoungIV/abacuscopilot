@@ -426,7 +426,13 @@ def write_md_dump(frames: list[dict], filepath: str | Path) -> None:
     description="Extract every Nth frame from MD_dump to create a lighter trajectory",
 )
 def task_extract_frames(args: list[str] | None = None, interactive: bool = True) -> None:
-    """Extract frames at a regular stride, writing a smaller MD_dump."""
+    """Extract frames at a regular stride, writing a smaller MD_dump.
+
+    ⚠ TO BE VERIFIED: for trajectories converted by 3107 (native LAMMPS)
+    / 3108 (XDATCAR) the frame spacing comes from the manual prompt in
+    _resolve_frame_dt, which multiplies this stride in — check for
+    double counting (see the notes in 3107/3108).
+    """
     console = _get_console()
 
     console.print()
@@ -465,8 +471,17 @@ def task_extract_frames(args: list[str] | None = None, interactive: bool = True)
     out_path = Path(md_path).parent / "MD_sampled.dump"
     write_md_dump(selected, out_path)
 
+    # Sidecar metadata: provenance record and fallback stride.  The
+    # primary time-axis source is the MDSTEP spacing of the sampled
+    # frames themselves (sampled frames keep their original MDSTEPs).
+    import json
+
+    meta = {"stride": stride, "source": str(md_path), "frames": len(selected)}
+    Path(str(out_path) + ".meta").write_text(json.dumps(meta, indent=2) + "\n")
+
     console.print(f"  [green]✓ {len(selected)} frames → {out_path}[/green]")
     console.print(f"  Stride: {stride}, original: {n_frames} → reduced: {len(selected)}")
+    console.print(f"  [green]✓ {out_path.name}.meta (stride recorded for 3103/3106)[/green]")
     console.print()
 
 
@@ -476,92 +491,148 @@ def task_extract_frames(args: list[str] | None = None, interactive: bool = True)
 
 
 def _read_md_dt(md_path: str) -> float:
-    """Read md_dt (fs) from INPUT or running_md.log.
+    """Read md_dt (fs) from the parameter files around a trajectory.
 
-    Looks in order:
-    1. INPUT file next to MD_dump
-    2. OUT.ABACUS/INPUT.info (DP-MD convention)
-    3. OUT.ABACUS/running_md.log (fallback — md_dt is logged there)
+    Source order:
+    1. INPUT.info next to MD_dump (OUT.ABACUS/INPUT.info — ABACUS echoes
+       the effective parameters there, the authoritative source)
+    2. INPUT in the directory containing OUT.ABACUS (the job directory)
+    3. INPUT next to MD_dump
+
+    The log is never read: v3.11+ does not echo md_dt into
+    running_md.log, and an 80 GB log must not be slurped for a fallback
+    that cannot succeed.  Raises FileNotFoundError; the caller
+    (:func:`_resolve_frame_dt`) then asks the user.
     """
     md_dir = Path(md_path).parent
+    pat = re.compile(r"md_dt\s+([\d.]+)")
     for candidate in (
-        md_dir / "INPUT",
         md_dir / "INPUT.info",
         md_dir.parent / "INPUT",
-        md_dir / "running_md.log",
+        md_dir / "INPUT",
     ):
-        if not candidate.exists():
-            continue
-        content = candidate.read_text()
-        m = re.search(r"md_dt\s+([\d.]+)", content)
-        if m:
-            return float(m.group(1))
-    # Also try OUT.ABACUS/running_md.log if md_dir is not already OUT.ABACUS
-    out_log = md_dir / "OUT.ABACUS" / "running_md.log"
-    if out_log.exists() and out_log != md_dir / "running_md.log":
-        content = out_log.read_text()
-        m = re.search(r"md_dt\s+([\d.]+)", content)
-        if m:
-            return float(m.group(1))
-    raise FileNotFoundError(f"md_dt not found — no INPUT or running_md.log near {md_path}")
+        if candidate.exists():
+            m = pat.search(candidate.read_text())
+            if m:
+                return float(m.group(1))
+    raise FileNotFoundError(f"md_dt not found — no INPUT.info/INPUT near {md_path}")
 
 
 def _read_md_dumpfreq(md_path: str) -> int:
-    """Read md_dumpfreq from INPUT — the trajectory output stride in steps.
+    """Read md_dumpfreq — the trajectory output stride in steps.
 
     MD_dump frames are written every *md_dumpfreq* MD steps, so the real
     time between two consecutive trajectory frames is:
 
         frame_dt (fs) = md_dt * md_dumpfreq
+
+    Source order matches :func:`_read_md_dt`; the default is 1 (every
+    step dumped).
     """
     md_dir = Path(md_path).parent
+    pat = re.compile(r"md_dumpfreq\s+(\d+)")
     for candidate in (
-        md_dir / "INPUT",
         md_dir / "INPUT.info",
         md_dir.parent / "INPUT",
-        md_dir / "running_md.log",
+        md_dir / "INPUT",
     ):
-        if not candidate.exists():
-            continue
-        content = candidate.read_text()
-        m = re.search(r"md_dumpfreq\s+(\d+)", content)
-        if m:
-            return int(m.group(1))
-    # Try OUT.ABACUS/running_md.log
-    out_log = md_dir / "OUT.ABACUS" / "running_md.log"
-    if out_log.exists():
-        content = out_log.read_text()
-        m = re.search(r"md_dumpfreq\s+(\d+)", content)
-        if m:
-            return int(m.group(1))
+        if candidate.exists():
+            m = pat.search(candidate.read_text())
+            if m:
+                return int(m.group(1))
     return 1  # default: every step dumped
+
+
+def _mdstep_spacing(md_path: str | Path) -> float | None:
+    """Median MDSTEP difference between consecutive frames, in steps.
+
+    The trajectory is self-describing: frames carry ``MDSTEP: N`` lines,
+    so the spacing already encodes md_dumpfreq *and* any task-3102
+    subsampling stride (sampled frames keep their original MDSTEPs,
+    e.g. 0, 2000, 4000 for dumpfreq 200 x stride 10).  Reads only the
+    leading frames.  Returns None when fewer than two frames are found.
+    """
+    steps: list[int] = []
+    if not Path(md_path).exists():
+        return None
+    with open(md_path, errors="ignore") as f:
+        for line in f:
+            s = line.strip()
+            if s.startswith("MDSTEP:"):
+                try:
+                    steps.append(int(s[7:].strip()))
+                except ValueError:
+                    return None
+                if len(steps) >= 11:
+                    break
+    if len(steps) < 2:
+        return None
+    diffs = np.diff(steps)
+    return float(np.median(diffs))
+
+
+def _read_frame_stride(md_path: str | Path) -> int:
+    """Sampling stride recorded by task 3102 next to a trajectory.
+
+    Fallback for trajectories without usable MDSTEP spacing; task 3102
+    writes ``<output>.meta`` (JSON) with the frame stride.  Returns 1
+    when no metadata exists (unsampled trajectory).
+    """
+    meta = Path(str(md_path) + ".meta")
+    if not meta.exists():
+        return 1
+    import json
+
+    try:
+        return max(1, int(json.loads(meta.read_text()).get("stride", 1)))
+    except (ValueError, OSError):
+        return 1
 
 
 def _resolve_frame_dt(md_path: str | Path, console, interactive: bool = True) -> float:
     """Real time between consecutive trajectory frames, in fs.
 
-    For ABACUS-native MD it is md_dt × md_dumpfreq (read from INPUT /
-    running_md.log).  For trajectories converted from VASP XDATCAR there is no
-    ABACUS INPUT, so in interactive mode we ask the user for the frame spacing
-    (e.g. VASP POTIM); non-interactively we warn and assume 1.0 fs.
+    Primary source is the trajectory itself: the median MDSTEP spacing
+    between leading frames × md_dt — this already accounts for
+    md_dumpfreq and any task-3102 subsampling stride.  When the
+    trajectory has no usable MDSTEP sequence, falls back to
+    md_dt × md_dumpfreq × stride (INPUT.info / INPUT, never the log;
+    stride from the 3102 ``.meta`` sidecar).  For trajectories converted
+    from VASP XDATCAR there is no ABACUS INPUT, so in interactive mode
+    we ask the user for the frame spacing (e.g. VASP POTIM);
+    non-interactively we warn and assume 1.0 fs.
     """
+    stride = _read_frame_stride(md_path)
     try:
         md_dt = _read_md_dt(str(md_path))
+        spacing = _mdstep_spacing(md_path)
+        if spacing is not None:
+            frame_dt = md_dt * spacing
+            console.print(
+                f"  [dim]md_dt = {md_dt:.1f} fs, MDSTEP spacing = {spacing:.0f} steps"
+                f" → frame_dt = {frame_dt:.1f} fs[/dim]"
+            )
+            return frame_dt
         dumpfreq = _read_md_dumpfreq(str(md_path))
-        frame_dt = md_dt * dumpfreq
+        frame_dt = md_dt * dumpfreq * stride
+        stride_note = f" × stride {stride}" if stride > 1 else ""
         console.print(
-            f"  [dim]md_dt = {md_dt:.1f} fs, dumpfreq = {dumpfreq} → frame_dt = {frame_dt:.1f} fs[/dim]"
+            f"  [dim]md_dt = {md_dt:.1f} fs, dumpfreq = {dumpfreq}{stride_note}"
+            f" → frame_dt = {frame_dt:.1f} fs[/dim]"
         )
         return frame_dt
     except FileNotFoundError:
+        if stride > 1:
+            console.print(f"  [dim]Sampled trajectory: stride {stride} from .meta[/dim]")
         if interactive:
-            frame_dt = float(
+            base = float(
                 _prompt(
                     console,
                     "No ABACUS INPUT found — real time between trajectory frames (fs)",
                     "1.0",
                 )
             )
+            frame_dt = base * stride
             console.print(f"  [dim]frame_dt = {frame_dt:.1f} fs (manual)[/dim]")
             return frame_dt
         console.print("  [yellow]! No ABACUS INPUT found — assuming frame_dt = 1.0 fs.[/yellow]")
@@ -569,7 +640,7 @@ def _resolve_frame_dt(md_path: str | Path, console, interactive: bool = True) ->
             "  [yellow]  If this trajectory was converted from VASP XDATCAR, the real frame"
         )
         console.print("  [yellow]  spacing may differ — re-run interactively to set it.[/yellow]")
-        return 1.0
+        return 1.0 * stride
 
 
 def _prompt_range(console, label: str, prompt_text: str) -> tuple[bool, tuple | None]:
@@ -801,6 +872,33 @@ def compute_msd(
     return result
 
 
+def _diffusion_coefficients(
+    lag: np.ndarray, msd: dict[str, np.ndarray], frame_dt: float
+) -> list[tuple[str, float]]:
+    """Ionic diffusion coefficients D (cm²/s) from MSD curves.
+
+    D = slope / (2·d·frame_dt) with d = 3 for the "total" curve and d = 1
+    for each directional curve (Einstein relation).  The slope comes from a
+    linear fit over the central part of the MSD curve: the first 10% is
+    skipped (ballistic regime) and the last 20% is cut (edge effects).
+
+    Returns:
+        List of (label, D_cm2_s) tuples in the same order as *msd*.
+        Empty when the lag axis is too short for a meaningful fit.
+    """
+    n = len(lag)
+    fit_start = max(1, n // 10)
+    fit_end = int(n * 0.8)
+    if fit_end <= fit_start:
+        return []
+    out = []
+    for lab, arr in msd.items():
+        slope, _ = np.polyfit(lag[fit_start:fit_end], arr[fit_start:fit_end], 1)
+        divisor = 6.0 if lab == "total" else 2.0
+        out.append((lab, abs(slope) / (divisor * frame_dt) * 1e-1))
+    return out
+
+
 # =============================================================================
 # Task 782: MSD
 # =============================================================================
@@ -956,21 +1054,22 @@ def task_md_msd(args: list[str] | None = None, interactive: bool = True) -> None
     frame_dt = _resolve_frame_dt(md_path, console, interactive)
     _plot_msd(out_file, species, frame_dt, console=console, interactive=interactive)
     console.print(f"  [green]✓ MSD plot saved to MSD_{species}.png[/green]")
-    for lab in col_labels:
-        arr = result[lab]
-        if len(arr) > 1:
-            n = len(arr)
-            fit_start = max(1, n // 10)
-            fit_end = int(n * 0.8)
-            slope, _ = np.polyfit(lag[fit_start:fit_end], arr[fit_start:fit_end], 1)
-            # Convert to Å²/fs then to cm²/s
-            # D_total = slope / (2d * frame_dt), d=3 → 1/(6*frame_dt); per-direction → 1/(2*frame_dt)
-            diff_cm2_s = (
-                abs(slope) / (6.0 * frame_dt) * 1e-1
-                if lab == "total"
-                else abs(slope) / (2.0 * frame_dt) * 1e-1
-            )
-            console.print(f"  D_{lab}({species}) = {diff_cm2_s:.4e} cm²/s")
+    coeffs = _diffusion_coefficients(lag, result, frame_dt)
+    for lab, diff_cm2_s in coeffs:
+        console.print(f"  D_{lab}({species}) = {diff_cm2_s:.4e} cm²/s")
+    if coeffs:
+        d_file = f"DiffusionCoefficient_{species}.dat"
+        d_header = f"# Diffusion coefficient for {species}\n"
+        d_header += "# D = slope / (2*d*frame_dt); d = 3 (total) or 1 (per direction)\n"
+        d_header += f"# frame_dt = {frame_dt} fs\n"
+        d_header += "# label  D(cm^2/s)"
+        np.savetxt(
+            d_file,
+            np.array(coeffs, dtype=[("label", "U16"), ("D", "f8")]),
+            fmt="%-16s  %.6e",
+            header=d_header,
+        )
+        console.print(f"  [green]✓ Diffusion coefficients saved to {d_file}[/green]")
     console.print()
 
 
@@ -2534,7 +2633,21 @@ def task_lammps_to_md_dump(args: list[str] | None = None, interactive: bool = Tr
     """Convert a LAMMPS dump trajectory to ABACUS MD_dump format.
 
     LAMMPS "real" units: distance = Å, time = fs.
-    ABACUS output: LATTICE_CONSTANT = 1.0 Å, coordinates in Cartesian Å.
+
+    ⚠⚠ TO BE VERIFIED (抽帧 × 转换轨迹的时间轴) ⚠⚠
+    MDSTEP is written from the LAMMPS TIMESTEP, so its spacing is in
+    LAMMPS steps of the *source* run:
+      (a) ABACUS-DP → LAMMPS dump → back: TIMESTEP = ABACUS step, and
+          with INPUT.info present the MDSTEP path of _resolve_frame_dt
+          is exact (spacing × md_dt), including after task 3102
+          subsampling (MDSTEPs keep their original values).
+      (b) native LAMMPS run: spacing is in LAMMPS dt units, there is no
+          ABACUS INPUT.info, so _resolve_frame_dt falls to the manual
+          prompt — the MDSTEP spacing is NOT consulted there.
+    VERIFY: for (b), subsample with 3102 and check the manual-prompt
+    branch does not double-count (it multiplies the .meta stride into
+    the user-entered spacing — correct only if the user enters the
+    PRE-subsampling frame spacing; the prompt wording does not say so).
     """
     console = _get_console()
 
@@ -2810,6 +2923,20 @@ def task_xdatcar_to_md_dump(args: list[str] | None = None, interactive: bool = T
     """Convert VASP XDATCAR to ABACUS MD_dump format.
 
     Supports both NVT (fixed cell) and NPT (per-config cell) XDATCAR formats.
+
+    ⚠⚠ TO BE VERIFIED (抽帧 × 转换轨迹的时间轴) ⚠⚠
+    XDATCAR carries no timestep: MDSTEP is written as the consecutive
+    config index (spacing = 1), so the MDSTEP path of _resolve_frame_dt
+    is meaningless here and there is no ABACUS INPUT.info — the frame
+    spacing (VASP POTIM) must come from the manual prompt.
+    VERIFY: subsample the converted trajectory with 3102, then run
+    3103/3106 and confirm the manual-prompt branch does not
+    double-count the .meta stride (the prompt asks for "real time
+    between trajectory frames" — the user will naturally enter the
+    SUBSAMPLED spacing, which the code then multiplies by the stride
+    again → N-fold overestimate).  If confirmed, the fix is to ask for
+    the ORIGINAL spacing when a .meta exists, or to drop the stride
+    multiplication in the manual branch.
     """
     console = _get_console()
 

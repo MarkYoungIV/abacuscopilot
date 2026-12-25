@@ -44,6 +44,7 @@ echo "Packaging AbacusCopilot v${VERSION} (${VDATE}) -> ${OUT}"
 
 EXCLUDES=(
   --exclude='.git'
+  --exclude='.github'
   --exclude='.claude'
   --exclude='.agents'
   --exclude='server-profiles'

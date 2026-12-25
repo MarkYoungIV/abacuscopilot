@@ -921,20 +921,16 @@ def task_clean_directory(args: list[str] | None = None, interactive: bool = True
 # =============================================================================
 
 
-def _parse_md_progress(log_path: Path, tail: int = 0) -> list[dict]:
-    """Extract MD step summaries from a running_md.log file.
+def _scan_md_lines(lines) -> list[dict]:
+    """State machine extracting MD step summaries from an iterable of lines.
 
-    For large logs (1+ GB / 10M+ lines) we only parse the tail of the
-    file to avoid reading the entire thing into memory.  ABACUS writes
-    ~2700 lines per MD step, so we read ``tail`` × 3000 lines from the
-    end, which is orders of magnitude faster for live monitoring.
-
-    Args:
-        log_path: path to running_md.log.
-        tail: if > 0, read at most this many lines from the end of the file.
-              Use tail=0 to parse the entire file (may be slow on large logs).
+    Streams: keeps only the current step's state, so it is safe on
+    multi-GB logs (a file object can be passed directly).  For each
+    ``STEP OF MOLECULAR DYNAMICS`` line, looks for the
+    ``Energy (Ry) Potential (Ry) Kinetic (Ry) Temperature`` header and
+    the data row within the next 4 lines; a step without a complete
+    summary row yields no entry.
     """
-    import os
     import re as _re
 
     step_pat = _re.compile(r"STEP OF MOLECULAR DYNAMICS\s*:\s*(\d+)", _re.IGNORECASE)
@@ -943,6 +939,55 @@ def _parse_md_progress(log_path: Path, tail: int = 0) -> list[dict]:
         r"Energy\s*\(Ry\)\s+Potential\s*\(Ry\)\s+Kinetic\s*\(Ry\)\s+Temperature",
         _re.IGNORECASE,
     )
+
+    results = []
+    pending = None      # step number awaiting its summary row
+    expect_nums = 0     # >0: lines left to scan for the data row
+    for line in lines:
+        m = step_pat.search(line)
+        if m:
+            pending = int(m.group(1))
+            expect_nums = 0
+            continue
+        if pending is None:
+            continue
+        if expect_nums > 0:
+            expect_nums -= 1
+            nums = num_pat.findall(line)
+            if len(nums) >= 4:
+                # First row after the header is the data row, matching the
+                # original scan: consume the step even if parsing fails.
+                try:
+                    results.append({
+                        "step": pending,
+                        "energy_ry": float(nums[0]),
+                        "potential_ry": float(nums[1]),
+                        "kinetic_ry": float(nums[2]),
+                        "temperature_k": float(nums[3]),
+                    })
+                except ValueError:
+                    pass
+                pending = None
+                expect_nums = 0
+            elif expect_nums == 0:
+                pending = None
+            continue
+        if temp_header.search(line):
+            expect_nums = 4
+    return results
+
+
+def _parse_md_progress(log_path: Path, tail: int = 0) -> list[dict]:
+    """Extract MD step summaries from a running_md.log file.
+
+    Args:
+        log_path: path to running_md.log.
+        tail: if > 0, read at most this many lines from the end of the
+              file (seek-based, for live monitoring).  Use tail=0 to
+              parse the entire file — streamed line by line, retaining only
+              the extracted step summaries and current parsing state.
+    """
+    import os
 
     if tail > 0:
         # Read only the tail — fast for huge logs.
@@ -959,37 +1004,10 @@ def _parse_md_progress(log_path: Path, tail: int = 0) -> list[dict]:
                 content = raw[nl + 1:] if nl >= 0 else raw
             else:
                 content = log_path.read_text(errors="ignore")
-    else:
-        content = log_path.read_text(errors="ignore")
+        return _scan_md_lines(content.split("\n"))
 
-    lines = content.split("\n")
-    results = []
-    i = 0
-    while i < len(lines):
-        m = step_pat.search(lines[i])
-        if m:
-            step = int(m.group(1))
-            for j in range(i + 1, len(lines)):
-                if step_pat.search(lines[j]):
-                    break
-                if temp_header.search(lines[j]):
-                    for k in range(j + 1, min(j + 5, len(lines))):
-                        nums = num_pat.findall(lines[k])
-                        if len(nums) >= 4:
-                            try:
-                                results.append({
-                                    "step": step,
-                                    "energy_ry": float(nums[0]),
-                                    "potential_ry": float(nums[1]),
-                                    "kinetic_ry": float(nums[2]),
-                                    "temperature_k": float(nums[3]),
-                                })
-                            except ValueError:
-                                pass
-                            break
-                    break
-        i += 1
-    return results
+    with open(log_path, errors="ignore") as f:
+        return _scan_md_lines(f)
 
 
 def _find_md_log() -> Path | None:

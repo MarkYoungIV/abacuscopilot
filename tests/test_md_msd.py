@@ -5,6 +5,7 @@ import numpy as np
 
 from abacuscopilot.postprocessing.md_tasks import (
     _compute_msd_fft,
+    _diffusion_coefficients,
     _resolve_frame_dt,
 )
 
@@ -57,6 +58,36 @@ class TestComputeMsdFft:
         d = _compute_msd_fft(diffusive, 199, {"total": [0, 1, 2]})["total"]
         assert s[50] < 0.2            # bounded (stationary), ~0.06
         assert d[50] > 1.0            # grows with t
+
+
+class TestDiffusionCoefficients:
+    def test_einstein_relation(self):
+        """Isotropic random walk: D_total == D_x == sigma^2 / (2*frame_dt) * 1e-1."""
+        rng = np.random.default_rng(5)
+        n = 400
+        sigma = 0.2
+        traj = np.cumsum(rng.normal(0, sigma, (n, 200, 3)), axis=0)
+        fft = _compute_msd_fft(traj, n - 1, {"total": [0, 1, 2], "x": [0]})
+        lag = np.arange(n)
+        frame_dt = 2.0
+        coeffs = _diffusion_coefficients(lag, fft, frame_dt)
+        assert [lab for lab, _ in coeffs] == ["total", "x"]
+        expected = sigma**2 / (2.0 * frame_dt) * 1e-1
+        for _lab, d in coeffs:
+            assert abs(d - expected) / expected < 0.05
+
+    def test_directional_labels_use_d1(self):
+        """Per-direction curves divide by 2*frame_dt, total by 6*frame_dt."""
+        lag = np.arange(101)
+        msd = {"total": 6.0 * lag, "x": 2.0 * lag}
+        d_total, d_x = (v for _, v in _diffusion_coefficients(lag, msd, 1.0))
+        assert abs(d_total - 1.0 * 1e-1) < 1e-12
+        assert abs(d_x - 1.0 * 1e-1) < 1e-12
+
+    def test_short_lag_returns_empty(self):
+        lag = np.arange(2)
+        msd = {"total": np.array([0.0, 0.01])}
+        assert _diffusion_coefficients(lag, msd, 1.0) == []
 
 
 class TestResolveFrameDt:

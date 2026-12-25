@@ -6,8 +6,8 @@ mode for generating ABACUS input files, analyzing calculation outputs, and
 producing publication-quality figures.
 """
 
-__version__ = "0.1.38.4"
-__version_date__ = "2026-09-23"
+__version__ = "0.1.38.5"
+__version_date__ = "2026-12-26"
 __author__ = "AbacusCopilot Developers"
 __license__ = "GPL-3.0"
 
